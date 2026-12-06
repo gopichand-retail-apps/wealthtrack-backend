@@ -37,14 +37,17 @@ test('rejects a wrong app ID, missing data, and an architecture payload', () => 
   assert.throws(() => parseWealthTrackModel(architecturePayload));
 });
 
-test('requires a message for a reused import key', () => {
+test('requires auth, role, and reused-key messages in the content model', () => {
   const missingMessage = structuredClone(envelope);
   Reflect.deleteProperty(
     missingMessage.messages.errors,
     'idempotencyKeyReused',
   );
-
   assert.throws(() => parseWealthTrackModel(missingMessage));
+
+  const missingRole = structuredClone(envelope);
+  Reflect.deleteProperty(missingRole.messages.roleLabels, 'viewer');
+  assert.throws(() => parseWealthTrackModel(missingRole));
 });
 
 test('rejects invalid nested money and configuration values', () => {

@@ -2,14 +2,16 @@ openapi: 3.1.0
 info:
   title: WealthTrack API
   version: 1.0.0
-  description: Local synthetic-finance API. Authentication and household ownership are not implemented.
+  description: Local synthetic-finance API with Host-header allowlist, household-scoped SQLite queries, in-memory bearer sessions, and role enforcement.
 servers:
   - url: http://127.0.0.1:5902/api/v1
     description: Loopback-only local API
-security: []
+security:
+  - bearerAuth: []
 paths:
   /version:
     get:
+      security: []
       operationId: getApplicationVersion
       summary: Read the backend artifact version
       responses:
@@ -30,8 +32,11 @@ paths:
                     properties:
                       service: { type: string, const: wealthtrack-api }
                       version: { type: string, pattern: '^\\d+\\.\\d+\\.\\d+$' }
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
   /health:
     get:
+      security: []
       responses:
         '200':
           description: API and local database health.
@@ -50,6 +55,108 @@ paths:
                     $ref: '#/components/schemas/HealthData'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /profiles:
+    get:
+      security: []
+      summary: List public demo profile directory metadata (never passphrases or hashes).
+      responses:
+        '200':
+          description: Seeded synthetic profiles, or an empty array when WEALTHTRACK_DEMO_PASSPHRASE was unset.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/ProfileSummary'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /session:
+    post:
+      security: []
+      summary: Exchange a synthetic profile ID and passphrase for an in-memory bearer session.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionCredentials'
+      responses:
+        '201':
+          description: Created bearer token (in-memory digest on server; 8h absolute / 30m idle TTL).
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SessionResult'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+    delete:
+      summary: Revoke the active bearer token from memory.
+      responses:
+        '200':
+          description: Revocation acknowledgement.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    type: object
+                    required: [revoked]
+                    properties:
+                      revoked: { type: boolean }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+  /me:
+    get:
+      summary: Return the authenticated profile identity, household, and role.
+      responses:
+        '200':
+          description: Server-verified session subject.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/MeSubject'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /accounts:
@@ -67,8 +174,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Account'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /summary:
@@ -94,8 +205,12 @@ paths:
                     $ref: '#/components/schemas/FinanceSummary'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /transactions:
@@ -131,10 +246,14 @@ paths:
                       $ref: '#/components/schemas/Transaction'
         '400':
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '404':
           $ref: '#/components/responses/NotFound'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /budgets:
@@ -152,8 +271,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Budget'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /goals:
@@ -171,8 +294,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/Goal'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /bills:
@@ -190,8 +317,12 @@ paths:
                     type: array
                     items:
                       $ref: '#/components/schemas/RecurringBill'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /imports/template:
@@ -202,12 +333,17 @@ paths:
           content:
             text/csv:
               schema: { type: string }
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /imports/preview:
     post:
+      summary: Validate CSV rows for the signed-in household (owner or planner only; viewer returns 403 FORBIDDEN).
       requestBody:
         required: true
         content:
@@ -236,24 +372,29 @@ paths:
         '400':
           description: Invalid CSV request or headers.
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '429':
           $ref: '#/components/responses/RateLimited'
   /imports:
     post:
+      summary: Commit validated CSV rows to the signed-in household (owner or planner only; viewer returns 403 FORBIDDEN).
       parameters:
         - in: header
           name: Idempotency-Key
           required: true
           schema: { type: string, minLength: 1, maxLength: 128 }
           description: >-
-            Replays the previously committed batch when the same key is retried with the same
-            content. The same key with different content returns 409 and writes nothing. Content is
-            compared as validated, normalized rows in file order, so spacing and line endings do not
-            matter. A batch committed before content digests existed replays without a comparison.
+            Household-scoped idempotency key. Replays the previously committed batch when the
+            same household retries the same key with the same content. The same key within one
+            household with different content returns 409 and writes nothing. Content is compared
+            as validated, normalized rows in file order.
       requestBody:
         required: true
         content:
@@ -292,6 +433,8 @@ paths:
         '400':
           description: Invalid request or missing idempotency key.
           $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
         '403':
           $ref: '#/components/responses/Forbidden'
         '409':
@@ -304,6 +447,8 @@ paths:
                 $ref: '#/components/schemas/ErrorEnvelope'
         '413':
           $ref: '#/components/responses/PayloadTooLarge'
+        '421':
+          $ref: '#/components/responses/MisdirectedRequest'
         '422':
           description: Invalid CSV or resulting ledger totals exceed the safe-integer range; no rows are persisted.
           content:
@@ -313,6 +458,11 @@ paths:
         '429':
           $ref: '#/components/responses/RateLimited'
 components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Opaque 32-byte random token returned by POST /session and held only in memory.
   headers:
     RequestId:
       description: Server-generated correlation ID for this request.
@@ -331,7 +481,22 @@ components:
           schema:
             $ref: '#/components/schemas/ErrorEnvelope'
     Forbidden:
-      description: Request origin is not in the configured allowlist.
+      description: Request origin is not in the configured allowlist or role lacks permission.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    Unauthorized:
+      description: Missing, invalid, expired bearer session or invalid credentials.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ErrorEnvelope'
+    MisdirectedRequest:
+      description: Host header is missing, duplicated, malformed, or not in WEALTHTRACK_ALLOWED_HOSTS.
+      headers:
+        Cache-Control:
+          schema: { type: string, const: no-store }
       content:
         application/json:
           schema:
@@ -373,6 +538,45 @@ components:
               type: array
               items:
                 $ref: '#/components/schemas/ImportIssue'
+    ProfileRole:
+      type: string
+      enum: [owner, planner, viewer]
+    ProfileSummary:
+      type: object
+      required: [id, householdId, householdName, displayName, role]
+      properties:
+        id: { type: string }
+        householdId: { type: string }
+        householdName: { type: string }
+        displayName: { type: string }
+        role:
+          $ref: '#/components/schemas/ProfileRole'
+    MeSubject:
+      type: object
+      required: [profileId, householdId, householdName, displayName, role]
+      properties:
+        profileId: { type: string }
+        householdId: { type: string }
+        householdName: { type: string }
+        displayName: { type: string }
+        role:
+          $ref: '#/components/schemas/ProfileRole'
+    SessionCredentials:
+      type: object
+      additionalProperties: false
+      required: [profileId, passphrase]
+      properties:
+        profileId: { type: string, minLength: 1, maxLength: 64 }
+        passphrase: { type: string, minLength: 1, maxLength: 256 }
+    SessionResult:
+      type: object
+      required: [token, expiresAt, idleExpiresAt, profile]
+      properties:
+        token: { type: string }
+        expiresAt: { type: string, format: date-time }
+        idleExpiresAt: { type: string, format: date-time }
+        profile:
+          $ref: '#/components/schemas/ProfileSummary'
     HealthData:
       type: object
       required: [status, service, storage]

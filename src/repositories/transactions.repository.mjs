@@ -21,9 +21,16 @@ function sum(rows, predicate, project) {
   );
 }
 
-function buildTransactionFilters({ from, to, category, accountId, search }) {
-  const conditions = ['occurred_at >= ?', 'occurred_at < ?'];
-  const values = [from, to];
+function buildTransactionFilters(
+  householdId,
+  { from, to, category, accountId, search },
+) {
+  const conditions = [
+    'household_id = ?',
+    'occurred_at >= ?',
+    'occurred_at < ?',
+  ];
+  const values = [householdId, from, to];
   if (category) {
     conditions.push('category_id = ?');
     values.push(category);
@@ -41,9 +48,10 @@ function buildTransactionFilters({ from, to, category, accountId, search }) {
 
 export function getTransactions(
   database,
+  householdId,
   { from, to, category, accountId, search, limit = 100 } = {},
 ) {
-  const { conditions, values } = buildTransactionFilters({
+  const { conditions, values } = buildTransactionFilters(householdId, {
     from,
     to,
     category,
@@ -96,11 +104,15 @@ function buildCategorySpending(transactions) {
   }));
 }
 
-export function getSummary(database, days, now = new Date()) {
+export function getSummary(database, householdId, days, now = new Date()) {
   const today = dayStart(now);
   const from = new Date(today.getTime() - (days - 1) * DAY_MS).toISOString();
   const to = new Date(today.getTime() + DAY_MS).toISOString();
-  const transactions = getTransactions(database, { from, to, limit: 5000 });
+  const transactions = getTransactions(database, householdId, {
+    from,
+    to,
+    limit: 5000,
+  });
   const incomeCents = sum(
     transactions,
     (item) => item.amountCents > 0,
@@ -112,7 +124,7 @@ export function getSummary(database, days, now = new Date()) {
     (item) => -item.amountCents,
   );
   const netCashFlowCents = incomeCents - spendingCents;
-  const accounts = getAccounts(database);
+  const accounts = getAccounts(database, householdId);
   const cashPositionCents = accounts.reduce(
     (total, account) => total + account.balanceCents,
     0,

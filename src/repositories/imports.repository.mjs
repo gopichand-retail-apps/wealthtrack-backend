@@ -17,27 +17,29 @@ function normalizeImportBatch(row) {
   };
 }
 
-export function getImportBatch(database, idempotencyKey) {
+export function getImportBatch(database, householdId, idempotencyKey) {
   const row = database
     .prepare(
       `
     SELECT idempotency_key AS idempotencyKey, imported_at AS importedAt,
       rows_added AS rowsAdded, total_net_cents AS totalNetCents,
       payload_digest AS payloadDigest
-    FROM import_batches WHERE idempotency_key = ?
+    FROM import_batches WHERE household_id = ? AND idempotency_key = ?
   `,
     )
-    .get(idempotencyKey);
+    .get(householdId, idempotencyKey);
   return row ? normalizeImportBatch(row) : null;
 }
 
-export function canImportTransactions(database, rows) {
+export function canImportTransactions(database, householdId, rows) {
   const currentTransactions = database
-    .prepare('SELECT amount_cents FROM transactions')
-    .all();
+    .prepare('SELECT amount_cents FROM transactions WHERE household_id = ?')
+    .all(householdId);
   const openingBalances = database
-    .prepare('SELECT opening_balance_cents FROM accounts')
-    .all();
+    .prepare(
+      'SELECT opening_balance_cents FROM accounts WHERE household_id = ?',
+    )
+    .all(householdId);
   const existingCents = currentTransactions.reduce(
     (total, row) => total + absoluteCents(row.amount_cents),
     0n,
@@ -53,15 +55,16 @@ export function canImportTransactions(database, rows) {
   return existingCents + openingCents + incomingCents <= maximumSafeCents;
 }
 
-function insertImportedTransactions(database, rows) {
+function insertImportedTransactions(database, householdId, rows) {
   const insert = database.prepare(`
     INSERT INTO transactions
-      (id, occurred_at, description, category_id, account_id, amount_cents, currency, source)
-    VALUES (?, ?, ?, ?, ?, ?, ?, 'csv')
+      (id, household_id, occurred_at, description, category_id, account_id, amount_cents, currency, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'csv')
   `);
   rows.forEach((row) => {
     insert.run(
       randomUUID(),
+      householdId,
       new Date(`${row.date}T12:00:00.000Z`).toISOString(),
       row.description,
       row.category,
@@ -72,48 +75,59 @@ function insertImportedTransactions(database, rows) {
   });
 }
 
-function insertImportBatch(
-  database,
-  key,
-  importedAt,
-  rowsAdded,
-  totalNetCents,
-  digest,
-) {
+function insertImportBatch(database, batch) {
   database
     .prepare(
       `
     INSERT INTO import_batches
-      (idempotency_key, imported_at, rows_added, total_net_cents, payload_digest)
-    VALUES (?, ?, ?, ?, ?)
+      (idempotency_key, household_id, imported_at, rows_added, total_net_cents, payload_digest)
+    VALUES (?, ?, ?, ?, ?, ?)
   `,
     )
-    .run(key, importedAt, rowsAdded, totalNetCents, digest);
+    .run(
+      batch.key,
+      batch.householdId,
+      batch.importedAt,
+      batch.rowsAdded,
+      batch.totalNetCents,
+      batch.digest,
+    );
 }
 
-function insertActivityEvent(database, eventName, occurredAt) {
+function insertActivityEvent(database, householdId, eventName, occurredAt) {
   database
     .prepare(
       `
-    INSERT INTO activity_events (id, event_name, occurred_at) VALUES (?, ?, ?)
+    INSERT INTO activity_events (id, household_id, event_name, occurred_at) VALUES (?, ?, ?, ?)
   `,
     )
-    .run(randomUUID(), eventName, occurredAt);
+    .run(randomUUID(), householdId, eventName, occurredAt);
 }
 
-function commitImportBatch(database, idempotencyKey, rows, digest) {
+function commitImportBatch(
+  database,
+  householdId,
+  idempotencyKey,
+  rows,
+  digest,
+) {
   const importedAt = new Date().toISOString();
   const totalNetCents = rows.reduce((total, row) => total + row.amountCents, 0);
-  insertImportedTransactions(database, rows);
-  insertImportBatch(
-    database,
-    idempotencyKey,
+  insertImportedTransactions(database, householdId, rows);
+  insertImportBatch(database, {
+    key: idempotencyKey,
+    householdId,
     importedAt,
-    rows.length,
+    rowsAdded: rows.length,
     totalNetCents,
     digest,
+  });
+  insertActivityEvent(
+    database,
+    householdId,
+    'transactions.imported',
+    importedAt,
   );
-  insertActivityEvent(database, 'transactions.imported', importedAt);
   return {
     idempotencyKey,
     importedAt,
@@ -125,14 +139,23 @@ function commitImportBatch(database, idempotencyKey, rows, digest) {
 
 export function importTransactions(
   database,
+  householdId,
   idempotencyKey,
   rows,
   digest = null,
 ) {
   return transaction(database, () => {
-    const existing = getImportBatch(database, idempotencyKey);
+    const existing = getImportBatch(database, householdId, idempotencyKey);
     if (existing) return resolveReplay(existing, digest);
-    if (!canImportTransactions(database, rows)) return { rejected: true };
-    return commitImportBatch(database, idempotencyKey, rows, digest);
+    if (!canImportTransactions(database, householdId, rows)) {
+      return { rejected: true };
+    }
+    return commitImportBatch(
+      database,
+      householdId,
+      idempotencyKey,
+      rows,
+      digest,
+    );
   });
 }

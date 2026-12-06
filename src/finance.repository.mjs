@@ -1,6 +1,10 @@
 import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { getAccounts } from './repositories/accounts.repository.mjs';
+import {
+  getAccountIds,
+  getAccounts,
+  hasAccount,
+} from './repositories/accounts.repository.mjs';
 import {
   canImportTransactions,
   getImportBatch,
@@ -11,6 +15,10 @@ import {
   getBudgets,
   getGoals,
 } from './repositories/plans.repository.mjs';
+import {
+  getProfileForAuth,
+  listProfiles,
+} from './repositories/profiles.repository.mjs';
 import { upgradeSchema } from './repositories/schema.mjs';
 import { seedDatabase } from './repositories/seed.mjs';
 import {
@@ -26,27 +34,37 @@ export function createFinanceRepository({
   databasePath,
   model,
   now = new Date(),
+  demoPassphrase = process.env.WEALTHTRACK_DEMO_PASSPHRASE,
 }) {
   const database = new DatabaseSync(databasePath);
   try {
     database.exec(readFileSync(schemaUrl, 'utf8'));
     upgradeSchema(database);
-    seedDatabase(database, model, now);
+    seedDatabase(database, model, now, demoPassphrase);
   } catch (error) {
     database.close();
     throw error;
   }
   return {
     close: () => database.close(),
-    canImportTransactions: (rows) => canImportTransactions(database, rows),
-    getAccounts: () => getAccounts(database),
-    getBills: () => getBills(database),
-    getBudgets: (date) => getBudgets(database, date),
-    getGoals: () => getGoals(database),
-    getImportBatch: (key) => getImportBatch(database, key),
-    getSummary: (days, date) => getSummary(database, days, date),
-    getTransactions: (filters) => getTransactions(database, filters),
-    importTransactions: (key, rows, digest) =>
-      importTransactions(database, key, rows, digest),
+    listProfiles: () => listProfiles(database),
+    getProfileForAuth: (profileId) => getProfileForAuth(database, profileId),
+    canImportTransactions: (householdId, rows) =>
+      canImportTransactions(database, householdId, rows),
+    getAccounts: (householdId) => getAccounts(database, householdId),
+    hasAccount: (householdId, accountId) =>
+      hasAccount(database, householdId, accountId),
+    getAccountIds: (householdId) => getAccountIds(database, householdId),
+    getBills: (householdId) => getBills(database, householdId),
+    getBudgets: (householdId, date) => getBudgets(database, householdId, date),
+    getGoals: (householdId) => getGoals(database, householdId),
+    getImportBatch: (householdId, key) =>
+      getImportBatch(database, householdId, key),
+    getSummary: (householdId, days, date) =>
+      getSummary(database, householdId, days, date),
+    getTransactions: (householdId, filters) =>
+      getTransactions(database, householdId, filters),
+    importTransactions: (householdId, key, rows, digest) =>
+      importTransactions(database, householdId, key, rows, digest),
   };
 }
