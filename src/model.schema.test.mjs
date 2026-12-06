@@ -48,6 +48,14 @@ test('requires auth, role, and reused-key messages in the content model', () => 
   const missingRole = structuredClone(envelope);
   Reflect.deleteProperty(missingRole.messages.roleLabels, 'viewer');
   assert.throws(() => parseWealthTrackModel(missingRole));
+
+  const missingFallbackNotice = structuredClone(envelope);
+  Reflect.deleteProperty(missingFallbackNotice.messages, 'modelFallbackNotice');
+  assert.throws(() => parseWealthTrackModel(missingFallbackNotice));
+
+  const missingFallbackRetry = structuredClone(envelope);
+  Reflect.deleteProperty(missingFallbackRetry.messages, 'modelFallbackRetry');
+  assert.throws(() => parseWealthTrackModel(missingFallbackRetry));
 });
 
 test('rejects invalid nested money and configuration values', () => {

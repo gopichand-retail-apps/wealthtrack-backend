@@ -23,6 +23,8 @@ const messagesSchema = z
     noProfilesDescription: z.string().min(1),
     noProfilesCommand: z.string().min(1),
     viewerReadOnly: z.string().min(1),
+    modelFallbackNotice: z.string().min(1),
+    modelFallbackRetry: z.string().min(1),
     errors: z
       .object({
         invalidRequest: z.string().min(1),
