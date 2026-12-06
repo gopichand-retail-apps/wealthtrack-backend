@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createFinanceRepository } from './finance.repository.mjs';
+import { createHostValidator } from './http/allowed-hosts.mjs';
 import { handleApiRequest } from './http/request-handler.mjs';
 import { createImportService } from './import.service.mjs';
 import { parseWealthTrackModel } from './model.schema.mjs';
@@ -37,6 +38,7 @@ export function createApiServer({
   if (databasePath !== ':memory:')
     mkdirSync(dirname(resolve(databasePath)), { recursive: true });
   const allowedOrigins = resolveAllowedOrigins(model);
+  const isHostAllowed = createHostValidator();
   const isRateLimited = createRateLimiter(
     model.api.rateLimit,
     model.api.rateWindowMs,
@@ -51,6 +53,7 @@ export function createApiServer({
       repository,
       imports,
       allowedOrigins,
+      isHostAllowed,
       isRateLimited,
     });
   });
