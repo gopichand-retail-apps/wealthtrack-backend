@@ -38,8 +38,8 @@ export function createFinanceRepository({
 }) {
   const database = new DatabaseSync(databasePath);
   try {
-    database.exec(readFileSync(schemaUrl, 'utf8'));
     upgradeSchema(database);
+    database.exec(readFileSync(schemaUrl, 'utf8'));
     seedDatabase(database, model, now, demoPassphrase);
   } catch (error) {
     database.close();

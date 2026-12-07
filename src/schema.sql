@@ -53,6 +53,7 @@ CREATE TABLE IF NOT EXISTS transactions (
 CREATE INDEX IF NOT EXISTS transactions_date_idx ON transactions(occurred_at);
 CREATE INDEX IF NOT EXISTS transactions_category_date_idx ON transactions(category_id, occurred_at);
 CREATE INDEX IF NOT EXISTS transactions_account_date_idx ON transactions(account_id, occurred_at);
+CREATE INDEX IF NOT EXISTS transactions_household_date_idx ON transactions(household_id, occurred_at);
 
 CREATE TABLE IF NOT EXISTS budgets (
   id TEXT PRIMARY KEY,

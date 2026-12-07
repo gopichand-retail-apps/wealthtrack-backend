@@ -48,7 +48,13 @@ JSON success bodies use `{ "data": ... }`; errors use a stable code/message/requ
 
 ## Data and checks
 
-Money is stored as integer cents with an explicit currency. CSV amounts are parsed from decimal text, not binary floating point. The sum of absolute transaction and opening-balance cents across the active household's existing ledger and incoming batch must stay within JavaScript's safe integer range; unsafe imports are rejected during preview and commit. The repository uses parameterized SQL, explicit transactions, and foreign/composite keys scoped by `household_id`. Opening a pre-WT-01 SQLite database runs a guarded table upgrade (`upgradeSchema`) that creates `households`/`profiles`, assigns legacy rows to Household A while keeping existing balances untouched, and backfills composite `household_id` keys on `categories` and `import_batches` (keeping older nullable `payload_digest` rows replayable).
+Money is stored as integer cents with an explicit currency. CSV amounts are parsed from decimal text, not binary floating point. The sum of absolute transaction and opening-balance cents across the active household's existing ledger and incoming batch must stay within JavaScript's safe integer range; unsafe imports are rejected during preview and commit. The repository uses parameterized SQL, explicit transactions, and foreign/composite keys scoped by `household_id`.
+
+### Upgrading from pre-WT-01 SQLite
+
+Back up your live SQLite database before the first start on this branch. If a file needs a table rebuild, startup also writes and verifies `<name>.pre-wt01-<UTC timestamp>.sqlite` next to the source database before changing its schema. Startup logs the backup's filename. Keep the copy protected with the same filesystem access as the original database. In-memory and already-current databases skip the backup.
+
+The upgrade assigns legacy rows to Household A, preserves integer-cent balances and transaction totals, and keeps old import batches replayable. If backup creation fails or a foreign key check finds a broken reference, startup aborts and preserves the original schema and rows. A verified backup created before a rejected migration remains available for inspection. To recover an earlier version, open the verified copy in an isolated location before replacing any active database.
 
 ```sh
 npm run format:check

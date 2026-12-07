@@ -1,4 +1,5 @@
 import { applyTableUpgrades, pendingTableUpgrades } from './migrations.mjs';
+import { backupBeforeUpgrade } from './schema-backup.mjs';
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -48,29 +49,34 @@ function ensureTransactionIndexes(database, tables) {
  * schema. Existing rows are assigned to Household A with identical totals.
  */
 export function upgradeSchema(database) {
-  database.exec(
-    'CREATE TABLE IF NOT EXISTS households (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
-  );
-  database
-    .prepare('INSERT OR IGNORE INTO households (id, name) VALUES (?, ?)')
-    .run('household-a', 'Household A');
-  const tables = existingTablesSet(database);
-  const pending = pendingTableUpgrades(database, tables);
-  if (pending.length > 0) {
-    const fkEnabled =
-      database.prepare('PRAGMA foreign_keys').get()?.foreign_keys === 1;
-    database.exec('PRAGMA foreign_keys = OFF');
-    try {
-      transaction(database, () => applyTableUpgrades(database, pending));
-    } finally {
-      if (fkEnabled) database.exec('PRAGMA foreign_keys = ON');
-    }
-    if (
-      fkEnabled &&
-      database.prepare('PRAGMA foreign_key_check').all().length
-    ) {
-      throw new Error('Foreign key check failed after schema upgrade.');
-    }
+  const fkEnabled =
+    database.prepare('PRAGMA foreign_keys').get()?.foreign_keys === 1;
+  database.exec('PRAGMA foreign_keys = OFF');
+  try {
+    transaction(database, () => {
+      const tables = existingTablesSet(database);
+      const pending = pendingTableUpgrades(database, tables);
+      if (pending.length === 0) return;
+
+      // The write lock keeps the backup and the rows being migrated in sync.
+      backupBeforeUpgrade(database.location('main'));
+      database.exec(
+        'CREATE TABLE IF NOT EXISTS households (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+      );
+      database
+        .prepare('INSERT OR IGNORE INTO households (id, name) VALUES (?, ?)')
+        .run('household-a', 'Household A');
+      applyTableUpgrades(database, pending);
+      ensureTransactionIndexes(database, tables);
+
+      const violation = database.prepare('PRAGMA foreign_key_check').get();
+      if (violation) {
+        throw new Error(
+          `Foreign key check failed during schema upgrade in table ${violation.table}.`,
+        );
+      }
+    });
+  } finally {
+    if (fkEnabled) database.exec('PRAGMA foreign_keys = ON');
   }
-  ensureTransactionIndexes(database, tables);
 }
