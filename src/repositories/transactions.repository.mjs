@@ -14,13 +14,6 @@ function mapTransaction(row) {
   };
 }
 
-function sum(rows, predicate, project) {
-  return rows.reduce(
-    (total, row) => (predicate(row) ? total + project(row) : total),
-    0,
-  );
-}
-
 function buildTransactionFilters(
   householdId,
   { from, to, category, accountId, search },
@@ -76,12 +69,7 @@ function calculateSavingsRate(netCashFlowCents, incomeCents) {
     : 0;
 }
 
-function buildDailySeries(transactions, today, days) {
-  const dailyTotals = new Map();
-  for (const item of transactions) {
-    const key = dateKey(item.date);
-    dailyTotals.set(key, (dailyTotals.get(key) ?? 0) + item.amountCents);
-  }
+function buildDailySeries(dailyTotals, today, days) {
   return Array.from({ length: days }, (_, index) => {
     const day = new Date(today.getTime() - (days - index - 1) * DAY_MS);
     const key = dateKey(day);
@@ -89,40 +77,41 @@ function buildDailySeries(transactions, today, days) {
   });
 }
 
-function buildCategorySpending(transactions) {
-  const totals = new Map();
-  for (const item of transactions) {
-    if (item.amountCents >= 0) continue;
-    totals.set(
-      item.category,
-      (totals.get(item.category) ?? 0) - item.amountCents,
-    );
-  }
-  return [...totals.entries()].map(([id, amountCents]) => ({
-    id,
-    amountCents,
-  }));
+function summaryRows(database, householdId, from, to) {
+  // Stream in list order so category ordering and the recent six remain stable.
+  return database
+    .prepare(
+      `
+    SELECT id, occurred_at, description, category_id, account_id, amount_cents, currency, source
+    FROM transactions WHERE household_id = ? AND occurred_at >= ? AND occurred_at < ?
+    ORDER BY occurred_at DESC, id
+  `,
+    )
+    .iterate(householdId, from, to);
 }
 
 export function getSummary(database, householdId, days, now = new Date()) {
   const today = dayStart(now);
   const from = new Date(today.getTime() - (days - 1) * DAY_MS).toISOString();
   const to = new Date(today.getTime() + DAY_MS).toISOString();
-  const transactions = getTransactions(database, householdId, {
-    from,
-    to,
-    limit: 5000,
-  });
-  const incomeCents = sum(
-    transactions,
-    (item) => item.amountCents > 0,
-    (item) => item.amountCents,
-  );
-  const spendingCents = sum(
-    transactions,
-    (item) => item.amountCents < 0,
-    (item) => -item.amountCents,
-  );
+  const transactions = [];
+  const dailyTotals = new Map();
+  const spending = new Map();
+  let incomeCents = 0;
+  let spendingCents = 0;
+  for (const row of summaryRows(database, householdId, from, to)) {
+    if (transactions.length < 6) transactions.push(mapTransaction(row));
+    const cents = Number(row.amount_cents);
+    const day = dateKey(row.occurred_at);
+    dailyTotals.set(day, (dailyTotals.get(day) ?? 0) + cents);
+    if (cents < 0) {
+      spendingCents -= cents;
+      spending.set(
+        row.category_id,
+        (spending.get(row.category_id) ?? 0) - cents,
+      );
+    } else incomeCents += cents;
+  }
   const netCashFlowCents = incomeCents - spendingCents;
   const accounts = getAccounts(database, householdId);
   const cashPositionCents = accounts.reduce(
@@ -137,8 +126,11 @@ export function getSummary(database, householdId, days, now = new Date()) {
     netCashFlowCents,
     savingsRatePct: calculateSavingsRate(netCashFlowCents, incomeCents),
     accounts,
-    series: buildDailySeries(transactions, today, days),
-    categories: buildCategorySpending(transactions),
-    transactions: transactions.slice(0, 6),
+    series: buildDailySeries(dailyTotals, today, days),
+    categories: Array.from(spending, ([id, amountCents]) => ({
+      id,
+      amountCents,
+    })),
+    transactions,
   };
 }
