@@ -16,39 +16,45 @@ Health: http://127.0.0.1:5902/api/v1/health. Direct startup stores data under `d
 
 The API reads its seed/content contract from the adjacent frontend at `../wealthtrack-frontend/public/wealthtrack-model.json`. Clone both repositories as siblings before starting it; this existing file dependency is not a network integration. Backend configuration is read from process environment variables; creating a .env file alone does not load it.
 
-Known release gaps: No sign-in, household ownership, or bank integration. Use synthetic CSVs only; formatting, bundle, identity, persistence, and import isolation work remain.
+Known release gaps: No bank integration or self-service account management. Use synthetic CSVs only; bundled fallback/retry, CI hardening, persistence encryption at rest, and distributed deployment work remain out of scope for the local simulator.
 
-The Node.js API owns WealthTrack's SQLite database, validation, finance queries, and transactional CSV import. It loads synthetic fixtures and validation configuration from the sibling frontend's strict `public/wealthtrack-model.json` content model. It does not authenticate users or connect to financial institutions.
+The Node.js API owns WealthTrack's SQLite database, validation, household/session access control, finance queries, and transactional CSV import. It loads synthetic fixtures and validation configuration from the sibling frontend's strict `public/wealthtrack-model.json` content model. It does not connect to financial institutions.
 
 ## Run
 
-Use Node.js 22.13 or newer.
+Use Node.js 24.15.0 or newer. Set `WEALTHTRACK_DEMO_PASSPHRASE` before starting to seed the six synthetic demo profiles across Household A (`a-owner`, `a-planner`, `a-viewer`) and Household B (`b-owner`, `b-planner`, `b-viewer`). When unset, no profiles are seeded and `GET /api/v1/profiles` returns `[]` so the UI displays configuration instructions.
 
 ```sh
 npm ci
-npm start
+WEALTHTRACK_DEMO_PASSPHRASE=replace-with-local-demo-passphrase npm start
 ```
 
-The API binds to `127.0.0.1:5902`. By default it creates `data/wealthtrack.sqlite` under this package. Override the database location with `WEALTHTRACK_DB_PATH`; `:memory:` is intended for isolated tests. `PORT` overrides the listener port. `WEALTHTRACK_ALLOWED_ORIGINS` accepts a comma-separated list of explicit URL origins and replaces the model allowlist.
+The API binds to `127.0.0.1:5902`. By default it creates `data/wealthtrack.sqlite` under this package. Override the database location with `WEALTHTRACK_DB_PATH`; `:memory:` is intended for isolated tests. `PORT` overrides the listener port. `WEALTHTRACK_ALLOWED_ORIGINS` accepts a comma-separated list of explicit URL origins and replaces the model allowlist. `WEALTHTRACK_ALLOWED_HOSTS` extends the default `Host` allowlist (`127.0.0.1`, `localhost`, `[::1]`) with comma-separated hostnames (no wildcards or ports); unallowed `Host` headers receive `421 HOST_NOT_ALLOWED` with `Cache-Control: no-store`.
 
 ```sh
-PORT=5902 WEALTHTRACK_DB_PATH=/tmp/wealthtrack-local.sqlite npm start
+PORT=5902 WEALTHTRACK_DB_PATH=/tmp/wealthtrack-local.sqlite WEALTHTRACK_DEMO_PASSPHRASE=replace-with-local-demo-passphrase npm start
 ```
 
 ## API
 
 The versioned base URL is `http://127.0.0.1:5902/api/v1`. See [`openapi.yaml`](openapi.yaml) for the HTTP contract.
 
-- `GET /health`, `/accounts`, `/summary`, `/transactions`, `/budgets`, `/goals`, `/bills`
-- `GET /imports/template`
-- `POST /imports/preview` validates a CSV without writes.
-- `POST /imports` requires `Idempotency-Key` and commits a valid batch atomically. The same key with the same content returns the earlier batch (`replayed: true`); the same key with different content returns `409 IDEMPOTENCY_KEY_REUSED` and writes nothing.
+- Public routes: `GET /health`, `GET /version`, `GET /profiles`, `POST /session`
+- Authenticated routes (`Authorization: Bearer <token>`): `DELETE /session`, `GET /me`, `/accounts`, `/summary`, `/transactions`, `/budgets`, `/goals`, `/bills`, `GET /imports/template`
+- `POST /imports/preview` (`owner`, `planner` only; `viewer` receives `403 FORBIDDEN`) validates a CSV without writes.
+- `POST /imports` (`owner`, `planner` only; `viewer` receives `403 FORBIDDEN`) requires `Idempotency-Key` and commits a valid batch scoped to the signed-in household atomically. The same key within that household with the same content returns the earlier batch (`replayed: true`); the same key with different content returns `409 IDEMPOTENCY_KEY_REUSED` and writes nothing.
 
-JSON success bodies use `{ "data": ... }`; errors use a stable code/message/requestId envelope. Request and trace IDs, safe route metadata, status, duration, and outcome are logged. CSV contents and transaction details are not logged.
+JSON success bodies use `{ "data": ... }`; errors use a stable code/message/requestId envelope. Request and trace IDs, safe route metadata, status, duration, and outcome are logged. CSV contents, transaction details, passphrases, and session tokens are not logged.
 
 ## Data and checks
 
-Money is stored as integer cents with an explicit currency. CSV amounts are parsed from decimal text, not binary floating point. The sum of absolute transaction and opening-balance cents across the existing ledger and incoming batch must stay within JavaScript's safe integer range; unsafe imports are rejected during preview and commit. The repository uses parameterized SQL and explicit transactions. Invalid rows prevent the batch from committing; repeated idempotency keys do not insert duplicate transactions. Each batch stores a SHA-256 digest of its validated, normalized rows (never returned or logged) so a reused key with a changed file is rejected. Opening a database created before that column existed adds the nullable `import_batches.payload_digest` column automatically; batches from before the upgrade replay without a comparison.
+Money is stored as integer cents with an explicit currency. CSV amounts are parsed from decimal text, not binary floating point. The sum of absolute transaction and opening-balance cents across the active household's existing ledger and incoming batch must stay within JavaScript's safe integer range; unsafe imports are rejected during preview and commit. The repository uses parameterized SQL, explicit transactions, and foreign/composite keys scoped by `household_id`.
+
+### Upgrading from pre-WT-01 SQLite
+
+Back up your live SQLite database before the first start on this branch. If a file needs a table rebuild, startup also writes and verifies `<name>.pre-wt01-<UTC timestamp>.sqlite` next to the source database before changing its schema. Startup logs the backup's filename. Keep the copy protected with the same filesystem access as the original database. In-memory and already-current databases skip the backup.
+
+The upgrade assigns legacy rows to Household A, preserves integer-cent balances and transaction totals, and keeps old import batches replayable. If backup creation fails or a foreign key check finds a broken reference, startup aborts and preserves the original schema and rows. A verified backup created before a rejected migration remains available for inspection. To recover an earlier version, open the verified copy in an isolated location before replacing any active database.
 
 ```sh
 npm run format:check
@@ -59,12 +65,12 @@ npm run test:cov
 npm audit
 ```
 
-The coverage command enforces at least 90% statements, branches, functions,
-and lines across backend source files. Tests use an isolated in-memory SQLite
-database and exercise transaction rollback and import idempotency.
+The coverage command enforces at least 90% statements, branches, functions, and
+lines across backend source files. Tests use an isolated in-memory SQLite
+database and exercise transaction rollback, household isolation, session expiry, and import idempotency.
 
-The frontend Playwright configuration starts this API with `WEALTHTRACK_DB_PATH=:memory:`. It leaves the local development database untouched.
+The frontend Playwright configuration starts this API with `WEALTHTRACK_DB_PATH=:memory:` and reads `WEALTHTRACK_DEMO_PASSPHRASE` from the test environment. It leaves the local development database untouched.
 
 ## Security boundary
 
-The service binds to loopback and checks configured browser origins when an `Origin` header is present. CORS is not authentication or authorization: there is no user identity or row ownership enforcement. Use synthetic data only and do not expose this prototype outside the local machine. See the [security notes](docs/architecture.md#8-security-privacy-and-egress).
+Every incoming request passes the `Host` allowlist check before routing. CORS permits configured browser `Origin` headers; authentication uses opaque 32-byte random bearer tokens generated on `POST /session` after verifying the profile's salted `scrypt` (`N=2^15, r=8, p=1`) passphrase hash. Only SHA-256 token digests are stored in memory (8-hour absolute TTL, 30-minute idle TTL; server restart signs everyone out). Failed sign-ins are throttled per `profileId` (5 failures per 60-second window returns `429 SIGN_IN_THROTTLED` with `Retry-After`). Keep synthetic data only and remain loopback-only without TLS termination in front of a production deployment. See the [security notes](docs/architecture.md#8-security-privacy-and-egress).

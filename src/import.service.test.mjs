@@ -94,8 +94,9 @@ test('rejects cumulative imports that would make ledger totals unsafe', (t) => {
   ]);
   assert.ok(
     Number.isSafeInteger(
-      repository.getAccounts().find((account) => account.id === 'checking')
-        .balanceCents,
+      repository
+        .getAccounts('household-a')
+        .find((account) => account.id === 'checking').balanceCents,
     ),
   );
 });
@@ -105,6 +106,7 @@ test('returns a safe import issue if ledger headroom changes before commit', () 
   const imports = createImportService({
     model,
     repository: {
+      getAccountIds: () => new Set(['checking']),
       getImportBatch: () => null,
       canImportTransactions: () => true,
       importTransactions: () => ({ rejected: true }),
@@ -192,7 +194,7 @@ function createImportWithRepository(t) {
 
 function importedRowCount(repository) {
   return repository
-    .getTransactions({
+    .getTransactions('household-a', {
       from: '2000-01-01T00:00:00.000Z',
       to: '2100-01-01T00:00:00.000Z',
       limit: 500,
@@ -274,7 +276,7 @@ test('a replay still answers after later imports used the ledger headroom', (t) 
 
 test('a batch stored before digests existed replays without a comparison', (t) => {
   const { imports, repository } = createImportWithRepository(t);
-  repository.importTransactions('legacy-key', [
+  repository.importTransactions('household-a', 'legacy-key', [
     {
       date: '2026-10-28',
       description: 'Earlier import',

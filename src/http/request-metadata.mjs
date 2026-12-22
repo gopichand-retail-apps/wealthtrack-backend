@@ -3,6 +3,9 @@ import { randomUUID } from 'node:crypto';
 const knownRoutes = new Set([
   '/api/v1/health',
   '/api/v1/version',
+  '/api/v1/profiles',
+  '/api/v1/session',
+  '/api/v1/me',
   '/api/v1/summary',
   '/api/v1/accounts',
   '/api/v1/transactions',
@@ -42,13 +45,16 @@ export function setSecurityHeaders(response, { requestId, traceId }) {
 
 export function setCorsHeaders(response, origin) {
   response.setHeader('Access-Control-Allow-Origin', origin);
-  response.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
+  response.setHeader(
+    'Access-Control-Allow-Methods',
+    'GET, POST, DELETE, OPTIONS',
+  );
   response.setHeader(
     'Access-Control-Allow-Headers',
-    'Content-Type, Idempotency-Key, Traceparent',
+    'Content-Type, Authorization, Idempotency-Key, Traceparent',
   );
   response.setHeader(
     'Access-Control-Expose-Headers',
-    'X-Request-ID, X-Trace-ID',
+    'X-Request-ID, X-Trace-ID, Retry-After',
   );
 }

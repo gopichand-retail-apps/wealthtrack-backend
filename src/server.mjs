@@ -4,10 +4,12 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { z } from 'zod';
 import { createFinanceRepository } from './finance.repository.mjs';
+import { createHostValidator } from './http/allowed-hosts.mjs';
 import { handleApiRequest } from './http/request-handler.mjs';
 import { createImportService } from './import.service.mjs';
 import { parseWealthTrackModel } from './model.schema.mjs';
 import { createRateLimiter } from './services/rate-limiter.mjs';
+import { createSessionService } from './services/session.service.mjs';
 
 const modelPath = fileURLToPath(
   new URL(
@@ -33,16 +35,26 @@ function resolveAllowedOrigins(model) {
 export function createApiServer({
   databasePath = 'data/wealthtrack.sqlite',
   model = loadModel(),
+  now = () => new Date(),
+  demoPassphrase = process.env.WEALTHTRACK_DEMO_PASSPHRASE,
 } = {}) {
   if (databasePath !== ':memory:')
     mkdirSync(dirname(resolve(databasePath)), { recursive: true });
   const allowedOrigins = resolveAllowedOrigins(model);
+  const isHostAllowed = createHostValidator();
   const isRateLimited = createRateLimiter(
     model.api.rateLimit,
     model.api.rateWindowMs,
+    () => now().getTime(),
   );
-  const repository = createFinanceRepository({ databasePath, model });
+  const repository = createFinanceRepository({
+    databasePath,
+    model,
+    now: now(),
+    demoPassphrase,
+  });
   const imports = createImportService({ model, repository });
+  const sessions = createSessionService({ repository, now });
   const server = createServer((request, response) => {
     void handleApiRequest({
       request,
@@ -50,8 +62,11 @@ export function createApiServer({
       model,
       repository,
       imports,
+      sessions,
       allowedOrigins,
+      isHostAllowed,
       isRateLimited,
+      now,
     });
   });
 

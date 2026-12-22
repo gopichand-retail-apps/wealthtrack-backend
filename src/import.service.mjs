@@ -109,14 +109,15 @@ function validateCsvRows(headers, rows, model, accountIds) {
   return { validRows, invalidRows };
 }
 
-function aggregateIsSafe(validRows, repository) {
+function aggregateIsSafe(validRows, repository, householdId) {
   const absoluteTotalCents = validRows.reduce(
     (total, row) => total + BigInt(Math.abs(row.amountCents)),
     0n,
   );
   return (
     absoluteTotalCents <= maximumSafeCents &&
-    (validRows.length === 0 || repository.canImportTransactions(validRows))
+    (validRows.length === 0 ||
+      repository.canImportTransactions(householdId, validRows))
   );
 }
 
@@ -133,15 +134,17 @@ function normalizeCsv(csvText, model, accountIds) {
   );
 }
 
-function parseCsv(csvText, model, repository, accountIds) {
+function parseCsv(csvText, model, repository, householdId) {
+  const accountIds = repository.getAccountIds(householdId);
   return withAggregateCheck(
     normalizeCsv(csvText, model, accountIds),
     repository,
+    householdId,
   );
 }
 
-function withAggregateCheck(result, repository) {
-  if (!aggregateIsSafe(result.validRows, repository)) {
+function withAggregateCheck(result, repository, householdId) {
+  if (!aggregateIsSafe(result.validRows, repository, householdId)) {
     return {
       validRows: [],
       invalidRows: [
@@ -154,19 +157,18 @@ function withAggregateCheck(result, repository) {
 }
 
 export function createImportService({ model, repository }) {
-  const accountIds = new Set(model.seed.accounts.map((account) => account.id));
   return {
-    preview(csvText) {
-      return createPreview(csvText, model, repository, accountIds);
+    preview(csvText, householdId = 'household-a') {
+      return createPreview(csvText, model, repository, householdId);
     },
-    commit(csvText, idempotencyKey) {
-      return commitCsv(csvText, idempotencyKey, model, repository, accountIds);
+    commit(csvText, idempotencyKey, householdId = 'household-a') {
+      return commitCsv(csvText, idempotencyKey, model, repository, householdId);
     },
   };
 }
 
-function createPreview(csvText, model, repository, accountIds) {
-  const result = parseCsv(csvText, model, repository, accountIds);
+function createPreview(csvText, model, repository, householdId) {
+  const result = parseCsv(csvText, model, repository, householdId);
   const netAmountCents = result.validRows.reduce(
     (total, row) => total + row.amountCents,
     0,
@@ -180,15 +182,16 @@ function createPreview(csvText, model, repository, accountIds) {
   };
 }
 
-function commitCsv(csvText, idempotencyKey, model, repository, accountIds) {
+function commitCsv(csvText, idempotencyKey, model, repository, householdId) {
+  const accountIds = repository.getAccountIds(householdId);
   const normalized = normalizeCsv(csvText, model, accountIds);
   const digest =
     normalized.invalidRows.length === 0
       ? digestRows(normalized.validRows)
       : null;
-  const existing = repository.getImportBatch(idempotencyKey);
+  const existing = repository.getImportBatch(householdId, idempotencyKey);
   if (existing) return resolveReplay(existing, digest);
-  const result = withAggregateCheck(normalized, repository);
+  const result = withAggregateCheck(normalized, repository, householdId);
   if (result.invalidRows.length > 0) {
     return {
       invalidRows: result.invalidRows,
@@ -197,6 +200,7 @@ function commitCsv(csvText, idempotencyKey, model, repository, accountIds) {
     };
   }
   const imported = repository.importTransactions(
+    householdId,
     idempotencyKey,
     result.validRows,
     digest,

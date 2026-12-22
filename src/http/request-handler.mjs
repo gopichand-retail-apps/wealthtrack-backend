@@ -14,6 +14,21 @@ export async function handleApiRequest(context) {
   const ids = requestIds(context.request);
   const pathname = new URL(context.request.url ?? '/', 'http://127.0.0.1')
     .pathname;
+  if (!context.isHostAllowed(context.request)) {
+    context.response.writeHead(421, {
+      'Content-Type': 'application/json; charset=utf-8',
+      'Cache-Control': 'no-store',
+    });
+    context.response.end(JSON.stringify({ code: 'HOST_NOT_ALLOWED' }));
+    logRequest(
+      context,
+      { status: 421, errorCode: 'HOST_NOT_ALLOWED' },
+      ids,
+      routeTemplate(pathname),
+      startedAt,
+    );
+    return;
+  }
   setSecurityHeaders(context.response, ids);
   let outcome;
   try {
